@@ -6,7 +6,11 @@ settings:
 
 importers:
 
-  .: {}
+  .:
+    devDependencies:
+      '@doscientos/changelog':
+        specifier: 0.1.4
+        version: 0.1.4
 
   packages/files-core:
     devDependencies:
@@ -40,6 +44,11 @@ importers:
         version: 2.1.9
 
 packages:
+
+  '@doscientos/changelog@0.1.4':
+    resolution: {integrity: sha512-b5Wda0NPpYfiqUoZKBtOUiQN4p150B8LPBK41NXtN0XVU8IBNyPzE3Dikl3vHenpwthnoxBL3yIoIkmb09a/Ng==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   '@esbuild/aix-ppc64@0.21.5':
     resolution: {integrity: sha512-1SDgH6ZSPTlggy1yI6+Dbkiz8xzpHJEVAlF/AM1tHPLsf5STom9rwtjE4hKAF20FfXXNTFqEYXyJNWh1GiZedQ==}
@@ -894,6 +903,8 @@ packages:
     hasBin: true
 
 snapshots:
+
+  '@doscientos/changelog@0.1.4': {}
 
   '@esbuild/aix-ppc64@0.21.5':
     optional: true
