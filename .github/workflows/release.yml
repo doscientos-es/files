@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: doscientos-es/actions/npm-auto-release/workspace@workspace-release-v1
+      - uses: doscientos-es/actions/npm-auto-release/workspace@bee08be9806fe4b796287541d64984fc5dca982b # workspace release v1
         with:
           mode: prepare
           packages: |
@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: doscientos-es/actions/npm-auto-release/workspace@workspace-release-v1
+      - uses: doscientos-es/actions/npm-auto-release/workspace@bee08be9806fe4b796287541d64984fc5dca982b # workspace release v1
         with:
           mode: publish
           expected-sha: ${{ inputs.expected_sha }}
