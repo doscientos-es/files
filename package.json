@@ -1,0 +1,13 @@
+{
+  "name": "@doscientos/files",
+  "private": true,
+  "description": "Provider-neutral file contracts and Supabase Storage adapter.",
+  "packageManager": "pnpm@9.15.2",
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test && node --test scripts/release.test.mjs",
+    "quality": "pnpm build && pnpm typecheck && pnpm test",
+    "release:check": "pnpm quality && pnpm -r check:package && node scripts/check-workspace-pack.mjs"
+  }
+}
