@@ -98,6 +98,32 @@ describe('Supabase Storage adapter', () => {
     )
   })
 
+  it('keeps ordered successful signed URLs and records the failed input without widening access', async () => {
+    const { bucket, storage } = fixture()
+    const denied = new Error('not authorized')
+    bucket.createSignedUrl.mockImplementation(async (path: string) => {
+      if (path.includes('denied')) return { data: null, error: denied }
+      return { data: { signedUrl: `https://signed.example.test/${path}` }, error: null }
+    })
+    const result = await storage.getDownloadUrls(['a/one', 'a/denied', 'a/three'], {
+      concurrency: 2,
+      download: true,
+      expiresIn: 30,
+    })
+    expect(result.succeeded.map(({ url }) => url)).toEqual([
+      'https://signed.example.test/a/one',
+      'https://signed.example.test/a/three',
+    ])
+    expect(result.failed).toMatchObject([
+      {
+        input: 'a/denied',
+        error: { name: 'FileStorageError', code: 'provider_error', cause: denied },
+      },
+    ])
+    expect(bucket.createSignedUrl).toHaveBeenCalledWith('a/one', 30, { download: true })
+    expect(bucket.getPublicUrl).not.toHaveBeenCalled()
+  })
+
   it('normalizes nullable provider metadata to the neutral file contract', async () => {
     const { bucket, storage } = fixture()
     bucket.list.mockResolvedValue({
