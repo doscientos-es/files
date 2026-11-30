@@ -14,7 +14,14 @@ function fixture() {
   }
   const from = vi.fn(() => bucket)
   const client = { storage: { from } } as unknown as SupabaseClient
-  return { bucket, from, storage: createSupabaseFileStorage(client, { bucket: 'tenant-fixture', defaultSignedUrlExpiry: 45 }) }
+  return {
+    bucket,
+    from,
+    storage: createSupabaseFileStorage(client, {
+      bucket: 'tenant-fixture',
+      defaultSignedUrlExpiry: 45,
+    }),
+  }
 }
 
 describe('Supabase Storage adapter', () => {
@@ -22,44 +29,94 @@ describe('Supabase Storage adapter', () => {
     const { bucket, from, storage } = fixture()
     bucket.upload.mockResolvedValue({ data: { path: 'a/first.pdf' }, error: null })
     const body = new Uint8Array([1, 2])
-    const result = await storage.upload({ path: 'a/first.pdf', body, contentType: 'application/pdf' })
+    const result = await storage.upload({
+      path: 'a/first.pdf',
+      body,
+      contentType: 'application/pdf',
+    })
     expect(from).toHaveBeenCalledWith('tenant-fixture')
-    expect(bucket.upload).toHaveBeenCalledWith('a/first.pdf', body, expect.objectContaining({ upsert: false, contentType: 'application/pdf' }))
-    expect(result).toMatchObject({ path: 'a/first.pdf', file: { name: 'first.pdf', bucket: 'tenant-fixture', contentType: 'application/pdf' } })
+    expect(bucket.upload).toHaveBeenCalledWith(
+      'a/first.pdf',
+      body,
+      expect.objectContaining({ upsert: false, contentType: 'application/pdf' }),
+    )
+    expect(result).toMatchObject({
+      path: 'a/first.pdf',
+      file: { name: 'first.pdf', bucket: 'tenant-fixture', contentType: 'application/pdf' },
+    })
   })
 
   it('uses signed URLs for private reads/previews with explicit purpose and short expiry', async () => {
     const { bucket, storage } = fixture()
-    bucket.createSignedUrl.mockResolvedValue({ data: { signedUrl: 'https://signed.example.test/object' }, error: null })
-    await expect(storage.getDownloadUrl('a/report.pdf', { download: 'document.pdf' })).resolves.toMatchObject({ url: 'https://signed.example.test/object', expiresAt: expect.any(Date) })
-    expect(bucket.createSignedUrl).toHaveBeenNthCalledWith(1, 'a/report.pdf', 45, { download: 'document.pdf' })
+    bucket.createSignedUrl.mockResolvedValue({
+      data: { signedUrl: 'https://signed.example.test/object' },
+      error: null,
+    })
+    await expect(
+      storage.getDownloadUrl('a/report.pdf', { download: 'document.pdf' }),
+    ).resolves.toMatchObject({
+      url: 'https://signed.example.test/object',
+      expiresAt: expect.any(Date),
+    })
+    expect(bucket.createSignedUrl).toHaveBeenNthCalledWith(1, 'a/report.pdf', 45, {
+      download: 'document.pdf',
+    })
     await storage.getPreviewUrl('a/photo.png', { width: 240, resize: 'contain' })
-    expect(bucket.createSignedUrl).toHaveBeenNthCalledWith(2, 'a/photo.png', 45, expect.objectContaining({ transform: expect.objectContaining({ width: 240, resize: 'contain' }) }))
+    expect(bucket.createSignedUrl).toHaveBeenNthCalledWith(
+      2,
+      'a/photo.png',
+      45,
+      expect.objectContaining({
+        transform: expect.objectContaining({ width: 240, resize: 'contain' }),
+      }),
+    )
     expect(bucket.getPublicUrl).not.toHaveBeenCalled()
   })
 
   it('returns partial success when individual downloads fail', async () => {
     const { bucket, storage } = fixture()
     const forbidden = new Error('not authorized')
-    bucket.download.mockResolvedValueOnce({ data: new Blob(['ok'], { type: 'text/plain' }), error: null })
-    bucket.download.mockResolvedValueOnce({ data: null, error: forbidden })
-    await expect(storage.downloadMany(['a/okay.txt', 'a/inaccessible.txt'])).resolves.toMatchObject({
-      succeeded: [{ name: 'okay.txt', contentType: 'text/plain' }],
-      failed: [{ input: 'a/inaccessible.txt', error: forbidden }],
+    bucket.download.mockResolvedValueOnce({
+      data: new Blob(['ok'], { type: 'text/plain' }),
+      error: null,
     })
+    bucket.download.mockResolvedValueOnce({ data: null, error: forbidden })
+    await expect(storage.downloadMany(['a/okay.txt', 'a/inaccessible.txt'])).resolves.toMatchObject(
+      {
+        succeeded: [{ name: 'okay.txt', contentType: 'text/plain' }],
+        failed: [
+          {
+            input: 'a/inaccessible.txt',
+            error: expect.objectContaining({
+              name: 'FileStorageError',
+              code: 'provider_error',
+              cause: forbidden,
+            }),
+          },
+        ],
+      },
+    )
   })
 
   it('normalizes nullable provider metadata to the neutral file contract', async () => {
     const { bucket, storage } = fixture()
     bucket.list.mockResolvedValue({
       data: [
-        { name: 'one.pdf', metadata: { mimetype: 'application/pdf', size: 12, publicLabel: 'Report' } },
+        {
+          name: 'one.pdf',
+          metadata: { mimetype: 'application/pdf', size: 12, publicLabel: 'Report' },
+        },
         { name: 'other.pdf', metadata: null },
       ],
       error: null,
     })
     await expect(storage.list({ prefix: 'folder' })).resolves.toMatchObject([
-      { path: 'folder/one.pdf', size: 12, contentType: 'application/pdf', metadata: { mimetype: 'application/pdf', publicLabel: 'Report' } },
+      {
+        path: 'folder/one.pdf',
+        size: 12,
+        contentType: 'application/pdf',
+        metadata: { mimetype: 'application/pdf', publicLabel: 'Report' },
+      },
       { path: 'folder/other.pdf', contentType: 'application/octet-stream', metadata: undefined },
     ])
     const [first] = await storage.list({ prefix: 'folder' })
@@ -71,7 +128,128 @@ describe('Supabase Storage adapter', () => {
     const denied = new Error('not authorized')
     bucket.remove.mockResolvedValue({ data: null, error: denied })
     await expect(storage.removeMany(['a/one', { path: 'a/two' }])).resolves.toEqual({
-      succeeded: [], failed: [{ input: 'a/one', error: denied }, { input: 'a/two', error: denied }],
+      succeeded: [],
+      failed: [
+        {
+          input: 'a/one',
+          error: expect.objectContaining({
+            name: 'FileStorageError',
+            code: 'provider_error',
+            cause: denied,
+          }),
+        },
+        {
+          input: 'a/two',
+          error: expect.objectContaining({
+            name: 'FileStorageError',
+            code: 'provider_error',
+            cause: denied,
+          }),
+        },
+      ],
     })
+  })
+
+  it('validates configured upload policies and safe paths before calling storage', async () => {
+    const bucket = {
+      upload: vi.fn(),
+      createSignedUrl: vi.fn(),
+      download: vi.fn(),
+      remove: vi.fn(),
+      list: vi.fn(),
+      getPublicUrl: vi.fn(),
+    }
+    const client = { storage: { from: vi.fn(() => bucket) } } as unknown as SupabaseClient
+    const storage = createSupabaseFileStorage(client, {
+      bucket: 'tenant-fixture',
+      validation: { maxSize: 2, allowEmpty: false },
+    })
+    await expect(
+      storage.upload({ path: 'a/large.pdf', body: new Uint8Array([1, 2, 3]) }),
+    ).rejects.toMatchObject({ name: 'FileStorageError', code: 'invalid_file' })
+    await expect(storage.download('../private.txt')).rejects.toMatchObject({
+      name: 'FileStorageError',
+      code: 'invalid_path',
+    })
+    expect(bucket.upload).not.toHaveBeenCalled()
+    expect(bucket.download).not.toHaveBeenCalled()
+  })
+
+  it('preserves structured validation issues on typed upload errors', async () => {
+    const bucket = {
+      upload: vi.fn(),
+      createSignedUrl: vi.fn(),
+      download: vi.fn(),
+      remove: vi.fn(),
+      list: vi.fn(),
+      getPublicUrl: vi.fn(),
+    }
+    const client = { storage: { from: vi.fn(() => bucket) } } as unknown as SupabaseClient
+    const storage = createSupabaseFileStorage(client, {
+      bucket: 'tenant-fixture',
+      validation: { maxSize: 1, allowEmpty: false },
+    })
+
+    await expect(
+      storage.upload({ path: 'a/large.pdf', body: new Uint8Array([1, 2]) }),
+    ).rejects.toMatchObject({
+      name: 'FileStorageError',
+      code: 'invalid_file',
+      details: {
+        issues: [{ code: 'file_too_large', field: 'size', params: { actualSize: 2, maxSize: 1 } }],
+      },
+    })
+    expect(bucket.upload).not.toHaveBeenCalled()
+  })
+
+  it('limits concurrent bulk uploads and preserves per-item outcomes', async () => {
+    const { bucket, storage } = fixture()
+    let active = 0
+    let peak = 0
+    bucket.upload.mockImplementation(async (path: string) => {
+      active += 1
+      peak = Math.max(peak, active)
+      await new Promise((resolve) => setTimeout(resolve, 2))
+      active -= 1
+      if (path.includes('failed')) return { data: null, error: new Error('provider rejected') }
+      return { data: { path }, error: null }
+    })
+
+    const inputs = ['one', 'failed', 'three', 'four', 'five'].map((name) => ({
+      path: `a/${name}.txt`,
+      body: new Uint8Array([1]),
+    }))
+    const result = await storage.uploadMany(inputs, { concurrency: 2 })
+
+    expect(peak).toBe(2)
+    expect(result.succeeded.map((item) => item.path)).toEqual([
+      'a/one.txt',
+      'a/three.txt',
+      'a/four.txt',
+      'a/five.txt',
+    ])
+    expect(result.failed).toMatchObject([
+      { input: inputs[1], error: { name: 'FileStorageError', code: 'provider_error' } },
+    ])
+  })
+
+  it('rejects invalid bulk concurrency before starting any operation', async () => {
+    const { bucket, storage } = fixture()
+    await expect(
+      storage.uploadMany([{ path: 'a/file.txt', body: new Uint8Array([1]) }], { concurrency: 0 }),
+    ).rejects.toMatchObject({ name: 'FileStorageError', code: 'invalid_options' })
+    expect(bucket.upload).not.toHaveBeenCalled()
+  })
+
+  it('keeps invalid paths isolated in bulk removals', async () => {
+    const { bucket, storage } = fixture()
+    bucket.remove.mockResolvedValue({ data: [{ name: 'valid.txt' }], error: null })
+    await expect(storage.removeMany(['a/valid.txt', '../private.txt'])).resolves.toMatchObject({
+      succeeded: ['valid.txt'],
+      failed: [
+        { input: '../private.txt', error: { name: 'FileStorageError', code: 'invalid_path' } },
+      ],
+    })
+    expect(bucket.remove).toHaveBeenCalledWith(['a/valid.txt'])
   })
 })
