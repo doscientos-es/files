@@ -12,6 +12,7 @@ import type {
   PreviewOptions,
   RemoveInput,
   UploadInput,
+  UploadOptions,
   UploadResult,
 } from '@doscientos/files-core'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -47,7 +48,7 @@ export class SupabaseFileStorage implements FileStorage {
     return this.client.storage.from(this.options.bucket)
   }
 
-  async upload(input: UploadInput): Promise<UploadResult> {
+  async upload(input: UploadInput, uploadOptions: UploadOptions = {}): Promise<UploadResult> {
     assertPath(input.path)
     if (this.options.validation) {
       const result = validateFile(
@@ -61,6 +62,37 @@ export class SupabaseFileStorage implements FileStorage {
       }
     }
     try {
+      if (uploadOptions.signal?.aborted) {
+        throw new FileStorageError('aborted', 'upload', 'File upload was aborted.')
+      }
+      if (uploadOptions.onProgress || uploadOptions.signal) {
+        if (typeof XMLHttpRequest === 'undefined') {
+          throw new FileStorageError(
+            'unsupported_operation',
+            'upload',
+            'Progress and cancellation require XMLHttpRequest support.',
+          )
+        }
+        const { data, error } = await this.bucket.createSignedUploadUrl(input.path, {
+          upsert: input.upsert ?? false,
+        })
+        if (error) throw error
+        if (!data) throw new Error('Supabase did not return a signed upload URL.')
+        await uploadToSignedUrl(data.signedUrl, input, uploadOptions)
+        return {
+          file: fileFromPath(
+            data.path,
+            this.options.bucket,
+            input.metadata || input.contentType
+              ? {
+                  ...input.metadata,
+                  ...(input.contentType ? { contentType: input.contentType } : {}),
+                }
+              : undefined,
+          ),
+          path: data.path,
+        }
+      }
       const { data, error } = await this.bucket.upload(input.path, input.body, {
         contentType: input.contentType,
         cacheControl: input.cacheControl,
@@ -95,10 +127,7 @@ export class SupabaseFileStorage implements FileStorage {
     )
   }
 
-  async getDownloadUrl(
-    path: string,
-    options: DownloadUrlOptions = {},
-  ): Promise<FileUrl> {
+  async getDownloadUrl(path: string, options: DownloadUrlOptions = {}): Promise<FileUrl> {
     assertPath(path)
     const expiresIn = options.expiresIn ?? this.options.defaultSignedUrlExpiry ?? 3600
     if (!Number.isFinite(expiresIn) || expiresIn <= 0) {
@@ -262,6 +291,77 @@ export class SupabaseFileStorage implements FileStorage {
     const { data } = this.bucket.getPublicUrl(path)
     return { url: data.publicUrl }
   }
+}
+
+function uploadToSignedUrl(url: string, input: UploadInput, options: UploadOptions): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest()
+    let settled = false
+    const cleanup = () => options.signal?.removeEventListener('abort', abort)
+    const finish = (error?: Error) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (error) reject(error)
+      else resolve()
+    }
+    const abort = () => {
+      request.abort()
+      finish(new FileStorageError('aborted', 'upload', 'File upload was aborted.'))
+    }
+
+    request.open('PUT', url)
+    request.upload.onprogress = (event) => {
+      if (!options.onProgress) return
+      const totalBytes = event.lengthComputable && event.total > 0 ? event.total : null
+      try {
+        options.onProgress({
+          loadedBytes: event.loaded,
+          totalBytes,
+          percentage:
+            totalBytes === null
+              ? null
+              : Math.min(100, Math.floor((event.loaded / totalBytes) * 100)),
+        })
+      } catch {
+        // A consumer's progress callback must not interrupt the storage request.
+      }
+    }
+    request.onload = () => {
+      if (request.status >= 200 && request.status < 300) finish()
+      else finish(new Error(`Supabase Storage upload failed with status ${request.status}.`))
+    }
+    request.onerror = () => finish(new Error('Supabase Storage upload request failed.'))
+    request.onabort = () =>
+      finish(new FileStorageError('aborted', 'upload', 'File upload was aborted.'))
+
+    if (input.body instanceof Blob) {
+      const formData = new FormData()
+      formData.append('cacheControl', input.cacheControl ?? '3600')
+      if (input.metadata) formData.append('metadata', JSON.stringify(input.metadata))
+      formData.append('', input.body)
+      if (input.upsert) request.setRequestHeader('x-upsert', 'true')
+      options.signal?.addEventListener('abort', abort, { once: true })
+      if (options.signal?.aborted) abort()
+      else request.send(formData)
+      return
+    }
+
+    request.setRequestHeader('cache-control', `max-age=${input.cacheControl ?? '3600'}`)
+    request.setRequestHeader('content-type', input.contentType ?? 'application/octet-stream')
+    if (input.upsert) request.setRequestHeader('x-upsert', 'true')
+    if (input.metadata) {
+      const bytes = new TextEncoder().encode(JSON.stringify(input.metadata))
+      let binary = ''
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
+      }
+      request.setRequestHeader('x-metadata', btoa(binary))
+    }
+    options.signal?.addEventListener('abort', abort, { once: true })
+    if (options.signal?.aborted) abort()
+    else request.send(input.body as XMLHttpRequestBodyInit)
+  })
 }
 
 export function createSupabaseFileStorage(

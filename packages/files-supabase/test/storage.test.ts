@@ -1,11 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createSupabaseFileStorage } from '../src'
 
 function fixture() {
   const bucket = {
     upload: vi.fn(),
+    createSignedUploadUrl: vi.fn(),
     createSignedUrl: vi.fn(),
     download: vi.fn(),
     remove: vi.fn(),
@@ -23,6 +24,35 @@ function fixture() {
     }),
   }
 }
+
+class FakeXMLHttpRequest {
+  static instances: FakeXMLHttpRequest[] = []
+  upload = {
+    onprogress: null as
+      | ((event: { loaded: number; total: number; lengthComputable: boolean }) => void)
+      | null,
+  }
+  status = 200
+  body: unknown
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  onabort: (() => void) | null = null
+  open = vi.fn()
+  setRequestHeader = vi.fn()
+  send = vi.fn((body: unknown) => {
+    this.body = body
+  })
+  abort = vi.fn(() => this.onabort?.())
+
+  constructor() {
+    FakeXMLHttpRequest.instances.push(this)
+  }
+}
+
+afterEach(() => {
+  FakeXMLHttpRequest.instances = []
+  vi.unstubAllGlobals()
+})
 
 describe('Supabase Storage adapter', () => {
   it('uses the supplied client and bucket and does not overwrite uploads by default', async () => {
@@ -44,6 +74,81 @@ describe('Supabase Storage adapter', () => {
       path: 'a/first.pdf',
       file: { name: 'first.pdf', bucket: 'tenant-fixture', contentType: 'application/pdf' },
     })
+  })
+
+  it('uses a signed browser upload when progress is requested and reports byte progress', async () => {
+    const { bucket, storage } = fixture()
+    bucket.createSignedUploadUrl.mockResolvedValue({
+      data: { signedUrl: 'https://signed.example.test/upload?token=opaque', path: 'a/first.pdf' },
+      error: null,
+    })
+    vi.stubGlobal('XMLHttpRequest', FakeXMLHttpRequest)
+    const progress: unknown[] = []
+    const upload = storage.upload(
+      {
+        path: 'a/first.pdf',
+        body: new Blob(['contents'], { type: 'application/pdf' }),
+        metadata: { label: 'Private document' },
+        upsert: true,
+      },
+      { onProgress: (event) => progress.push(event) },
+    )
+    await Promise.resolve()
+    const request = FakeXMLHttpRequest.instances[0]!
+    request.upload.onprogress?.({ loaded: 5, total: 10, lengthComputable: true })
+    request.onload?.()
+
+    await expect(upload).resolves.toMatchObject({ path: 'a/first.pdf' })
+    expect(bucket.createSignedUploadUrl).toHaveBeenCalledWith('a/first.pdf', { upsert: true })
+    expect(bucket.upload).not.toHaveBeenCalled()
+    expect(request.open).toHaveBeenCalledWith(
+      'PUT',
+      'https://signed.example.test/upload?token=opaque',
+    )
+    expect(request.setRequestHeader).toHaveBeenCalledWith('x-upsert', 'true')
+    expect(request.body).toBeInstanceOf(FormData)
+    expect((request.body as FormData).get('metadata')).toBe('{"label":"Private document"}')
+    expect(progress).toEqual([{ loadedBytes: 5, totalBytes: 10, percentage: 50 }])
+  })
+
+  it('aborts the browser transfer and returns a typed cancellation error', async () => {
+    const { bucket, storage } = fixture()
+    bucket.createSignedUploadUrl.mockResolvedValue({
+      data: { signedUrl: 'https://signed.example.test/upload?token=opaque', path: 'a/file.txt' },
+      error: null,
+    })
+    vi.stubGlobal('XMLHttpRequest', FakeXMLHttpRequest)
+    const controller = new AbortController()
+    const upload = storage.upload(
+      { path: 'a/file.txt', body: new Uint8Array([1]) },
+      { signal: controller.signal },
+    )
+    await Promise.resolve()
+    const request = FakeXMLHttpRequest.instances[0]!
+    controller.abort()
+
+    await expect(upload).rejects.toMatchObject({
+      name: 'FileStorageError',
+      code: 'aborted',
+      operation: 'upload',
+    })
+    expect(request.abort).toHaveBeenCalledOnce()
+    expect(bucket.upload).not.toHaveBeenCalled()
+  })
+
+  it('rejects pre-aborted uploads before creating a signed URL', async () => {
+    const { bucket, storage } = fixture()
+    const controller = new AbortController()
+    controller.abort()
+
+    await expect(
+      storage.upload(
+        { path: 'a/file.txt', body: new Uint8Array([1]) },
+        { signal: controller.signal },
+      ),
+    ).rejects.toMatchObject({ code: 'aborted' })
+    expect(bucket.createSignedUploadUrl).not.toHaveBeenCalled()
+    expect(bucket.upload).not.toHaveBeenCalled()
   })
 
   it('uses signed URLs for private reads/previews with explicit purpose and short expiry', async () => {

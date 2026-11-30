@@ -2,6 +2,8 @@ export type FileStorageErrorCode =
   | 'invalid_file'
   | 'invalid_options'
   | 'invalid_path'
+  | 'aborted'
+  | 'unsupported_operation'
   | 'provider_error'
 
 export class FileStorageError extends Error {

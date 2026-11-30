@@ -2,7 +2,7 @@
 
 Contratos provider-neutral para archivos y documentos de Doscientos. No depende de Supabase, React ni de un proveedor de almacenamiento.
 
-Incluye FileStorage, operaciones bulk, URLs de descarga, descargas, borrado, listados, validación, rutas seguras y contratos base para documentos versionados.
+Incluye FileStorage, operaciones bulk, URLs de descarga, descargas, borrado, listados, validación, rutas seguras y contratos base para documentos versionados. `upload` acepta opciones opcionales de progreso (`loadedBytes`, `totalBytes` y `percentage`) y cancelación mediante `AbortSignal`; el soporte depende del adapter.
 
 Este paquete define contratos, pero no autoriza usuarios, aplica RLS ni persiste registros de negocio. Esas responsabilidades pertenecen a la aplicación y al adapter.
 

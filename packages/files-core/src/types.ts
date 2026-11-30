@@ -21,6 +21,15 @@ export type UploadInput = {
   upsert?: boolean
   metadata?: Readonly<Record<string, string>>
 }
+export type UploadProgress = {
+  loadedBytes: number
+  totalBytes: number | null
+  percentage: number | null
+}
+export type UploadOptions = {
+  signal?: AbortSignal
+  onProgress?: (progress: UploadProgress) => void
+}
 export type UploadResult = { file: FileObject; path: string }
 export type DownloadUrlOptions = { expiresIn?: number; download?: boolean | string }
 export type PreviewOptions = DownloadUrlOptions & {
@@ -42,7 +51,7 @@ export type BulkOptions = {
 export type RemoveInput = string | { path: string }
 export type BulkResult<T> = { succeeded: T[]; failed: Array<{ input: unknown; error: Error }> }
 export interface FileStorage {
-  upload(input: UploadInput): Promise<UploadResult>
+  upload(input: UploadInput, options?: UploadOptions): Promise<UploadResult>
   uploadMany(
     inputs: readonly UploadInput[],
     options?: BulkOptions,
