@@ -298,49 +298,49 @@ export class SupabaseFileStorage implements FileStorage {
   }
 }
 
-type VersionedBucket = {
-  listV2(input: Record<string, unknown>): Promise<{ data: unknown[] | null; error: unknown }>
-  download(path: string, options?: Record<string, unknown>): Promise<{ data: Blob | null; error: unknown }>
-  createSignedUrl(
-    path: string,
-    expiresIn: number,
-    options?: Record<string, unknown>,
-  ): Promise<{ data: { signedUrl: string } | null; error: unknown }>
-  move(
-    source: string,
-    destination: string,
-    options?: Record<string, unknown>,
-  ): Promise<{ data: { path?: string } | null; error: unknown }>
-  remove(inputs: readonly (string | { path: string; versionId: string })[]): Promise<{
-    data: unknown[] | null
-    error: unknown
-  }>
-}
+type VersionedBucket = ReturnType<SupabaseClient['storage']['from']>
+type ListedObjectVersion = NonNullable<Awaited<ReturnType<VersionedBucket['listV2']>>['data']>['objects'][number]
 
 class SupabaseObjectVersioning implements ObjectVersioning {
   readonly supported = true as const
 
   constructor(
-    private readonly getBucket: () => unknown,
+    private readonly getBucket: () => VersionedBucket,
     private readonly bucketName: string,
     private readonly options: SupabaseFileStorageOptions,
   ) {}
 
   private get bucket(): VersionedBucket {
-    return this.getBucket() as VersionedBucket
+    return this.getBucket()
   }
 
   async listVersions(path: string): Promise<readonly ObjectVersion[]> {
     assertPath(path)
     try {
-      const { data, error } = await this.bucket.listV2({
-        prefix: path,
-        exactMatch: true,
-        noncurrentVersions: 'include',
-        deleteMarkers: 'include',
-      })
-      if (error) throw error
-      return (data ?? []).map((entry) => toObjectVersion(entry, path, this.bucketName))
+      const bucket = this.bucket
+      const versions: ObjectVersion[] = []
+      const cursors = new Set<string>()
+      let cursor: string | undefined
+      while (true) {
+        const { data, error } = await bucket.listV2({
+          prefix: path,
+          exactMatch: true,
+          noncurrentVersions: 'include',
+          deleteMarkers: 'include',
+          ...(cursor ? { cursor } : {}),
+        })
+        if (error) throw error
+        for (const entry of data.objects) {
+          if (entry.is_versioned === false && !entry.version) continue
+          versions.push(toObjectVersion(entry, path, this.bucketName))
+        }
+        if (!data.hasNext) return versions
+        cursor = data.nextCursor
+        if (!cursor || cursors.has(cursor)) {
+          throw new Error('Supabase did not return a valid next version cursor.')
+        }
+        cursors.add(cursor)
+      }
     } catch (error) {
       throw asFileStorageError(error, 'list_object_versions')
     }
@@ -387,16 +387,13 @@ class SupabaseObjectVersioning implements ObjectVersioning {
     }
   }
 
-  async restoreVersion(path: string, versionId: string): Promise<UploadResult> {
+  async recoverVersion(path: string, versionId: string): Promise<UploadResult> {
     assertPath(path)
     assertVersionId(versionId)
     try {
-      const { data, error } = await this.bucket.move(path, path, { sourceVersionId: versionId })
+      const { error } = await this.bucket.move(path, path, { sourceVersionId: versionId })
       if (error) throw error
-      return {
-        path: data?.path ?? path,
-        file: fileFromPath(data?.path ?? path, this.bucketName),
-      }
+      return { path, file: fileFromPath(path, this.bucketName) }
     } catch (error) {
       throw asFileStorageError(error, 'restore_object_version')
     }
@@ -420,18 +417,15 @@ function assertVersionId(versionId: string): void {
   }
 }
 
-function toObjectVersion(entry: unknown, fallbackPath: string, bucket: string): ObjectVersion {
-  const value = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {}
-  const path = typeof value.name === 'string' ? value.name : fallbackPath
-  const versionId = typeof value.version === 'string' ? value.version : ''
-  if (!versionId) throw new Error('Supabase returned an object without a version ID.')
+function toObjectVersion(entry: ListedObjectVersion, path: string, bucket: string): ObjectVersion {
+  if (!entry.version) throw new Error('Supabase returned an object without a version ID.')
   return {
-    ...fileFromPath(path, bucket, stringMetadata(value.metadata)),
-    versionId,
-    isCurrent: value.archived_at == null,
-    archivedAt: typeof value.archived_at === 'string' ? new Date(value.archived_at) : null,
-    isDeleteMarker: value.is_delete_marker === true,
-    isVersioned: value.is_versioned !== false,
+    ...fileFromPath(entry.key ?? path, bucket, stringMetadata(entry.metadata)),
+    versionId: entry.version,
+    isCurrent: entry.archived_at == null,
+    archivedAt: entry.archived_at ? new Date(entry.archived_at) : null,
+    isDeleteMarker: entry.is_delete_marker === true,
+    isVersioned: entry.is_versioned !== false,
   }
 }
 

@@ -93,7 +93,8 @@ export interface ObjectVersioning {
     versionId: string,
     options?: DownloadUrlOptions,
   ): Promise<FileUrl>
-  restoreVersion(path: string, versionId: string): Promise<UploadResult>
+  /** Recover an object in place. The provider may permanently consume the source version ID. */
+  recoverVersion(path: string, versionId: string): Promise<UploadResult>
   deleteVersion(path: string, versionId: string): Promise<void>
 }
 export type DocumentVersion = {
@@ -140,5 +141,6 @@ export interface DocumentVersionStore {
   getCurrentVersion(documentId: string): Promise<DocumentVersion | null>
   createVersion(input: CreateDocumentVersionInput): Promise<DocumentVersion>
   setCurrentVersion(documentId: string, versionId: string): Promise<void>
+  /** Creates a new current business revision without removing or changing the source revision. */
   restoreVersion?(input: RestoreDocumentVersionInput): Promise<DocumentVersion>
 }

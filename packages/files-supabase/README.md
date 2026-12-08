@@ -9,6 +9,14 @@ deleting a physical object version. This is a recovery layer: business document
 revisions should still use immutable paths and an application-owned revision
 store.
 
+`objectVersions.recoverVersion(path, versionId)` is an operational recovery
+action. Supabase moves the source version to the current path, creates a new
+version ID, and permanently removes the source ID. Do not use this API for a
+document timeline’s Restore action. For business revisions, copy the selected
+bytes to a new immutable path and atomically append and set the new current
+revision in the application's revision store. Both previous revisions should
+remain downloadable.
+
 Supports individual and bulk uploads, downloads, deletion, listing, public URLs, signed URLs and image previews using Supabase transformations.
 
 The adapter does not replace RLS or application authorization. For private files, check identity, tenant and permission on the server before creating signed URLs. downloadMany returns individual results; ZIP creation belongs in a specific server-side operation.
