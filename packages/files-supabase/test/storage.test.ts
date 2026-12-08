@@ -11,6 +11,8 @@ function fixture() {
     download: vi.fn(),
     remove: vi.fn(),
     list: vi.fn(),
+    listV2: vi.fn(),
+    move: vi.fn(),
     getPublicUrl: vi.fn(),
   }
   const from = vi.fn(() => bucket)
@@ -73,6 +75,58 @@ describe('Supabase Storage adapter', () => {
     expect(result).toMatchObject({
       path: 'a/first.pdf',
       file: { name: 'first.pdf', bucket: 'tenant-fixture', contentType: 'application/pdf' },
+    })
+  })
+
+  it('exposes Supabase object history without changing the normal storage API', async () => {
+    const { bucket, storage } = fixture()
+    bucket.listV2.mockResolvedValue({
+      data: [
+        {
+          name: 'a/report.pdf',
+          version: 'current-id',
+          archived_at: null,
+          is_delete_marker: false,
+          is_versioned: true,
+        },
+        {
+          name: 'a/report.pdf',
+          version: 'old-id',
+          archived_at: '2026-12-07T10:00:00.000Z',
+          is_delete_marker: false,
+          is_versioned: true,
+        },
+      ],
+      error: null,
+    })
+    bucket.download.mockResolvedValue({ data: new Blob(['old']), error: null })
+    bucket.createSignedUrl.mockResolvedValue({
+      data: { signedUrl: 'https://signed.example.test/old' },
+      error: null,
+    })
+    bucket.move.mockResolvedValue({ data: { path: 'a/report.pdf' }, error: null })
+
+    await expect(storage.objectVersions?.listVersions('a/report.pdf')).resolves.toMatchObject([
+      { versionId: 'current-id', isCurrent: true },
+      { versionId: 'old-id', isCurrent: false },
+    ])
+    await expect(storage.objectVersions?.downloadVersion('a/report.pdf', 'old-id')).resolves.toMatchObject({
+      name: 'report.pdf',
+    })
+    await expect(
+      storage.objectVersions?.getDownloadUrlForVersion('a/report.pdf', 'old-id'),
+    ).resolves.toMatchObject({ url: 'https://signed.example.test/old' })
+    await expect(storage.objectVersions?.restoreVersion('a/report.pdf', 'old-id')).resolves.toMatchObject({
+      path: 'a/report.pdf',
+    })
+    expect(bucket.listV2).toHaveBeenCalledWith({
+      prefix: 'a/report.pdf',
+      exactMatch: true,
+      noncurrentVersions: 'include',
+      deleteMarkers: 'include',
+    })
+    expect(bucket.move).toHaveBeenCalledWith('a/report.pdf', 'a/report.pdf', {
+      sourceVersionId: 'old-id',
     })
   })
 
