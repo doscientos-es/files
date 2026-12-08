@@ -9,6 +9,8 @@ import type {
   FileUrl,
   FileValidationOptions,
   ListOptions,
+  ObjectVersion,
+  ObjectVersioning,
   PreviewOptions,
   RemoveInput,
   UploadInput,
@@ -28,6 +30,8 @@ export type SupabaseFileStorageOptions = {
 }
 
 export class SupabaseFileStorage implements FileStorage {
+  readonly objectVersions: ObjectVersioning
+
   constructor(
     private readonly client: SupabaseClient,
     private readonly options: SupabaseFileStorageOptions,
@@ -43,6 +47,7 @@ export class SupabaseFileStorage implements FileStorage {
         'Signed URL expiry must be a positive number of seconds.',
       )
     }
+    this.objectVersions = new SupabaseObjectVersioning(() => this.bucket, this.options.bucket, this.options)
   }
   private get bucket() {
     return this.client.storage.from(this.options.bucket)
@@ -290,6 +295,143 @@ export class SupabaseFileStorage implements FileStorage {
     assertPath(path)
     const { data } = this.bucket.getPublicUrl(path)
     return { url: data.publicUrl }
+  }
+}
+
+type VersionedBucket = {
+  listV2(input: Record<string, unknown>): Promise<{ data: unknown[] | null; error: unknown }>
+  download(path: string, options?: Record<string, unknown>): Promise<{ data: Blob | null; error: unknown }>
+  createSignedUrl(
+    path: string,
+    expiresIn: number,
+    options?: Record<string, unknown>,
+  ): Promise<{ data: { signedUrl: string } | null; error: unknown }>
+  move(
+    source: string,
+    destination: string,
+    options?: Record<string, unknown>,
+  ): Promise<{ data: { path?: string } | null; error: unknown }>
+  remove(inputs: readonly (string | { path: string; versionId: string })[]): Promise<{
+    data: unknown[] | null
+    error: unknown
+  }>
+}
+
+class SupabaseObjectVersioning implements ObjectVersioning {
+  readonly supported = true as const
+
+  constructor(
+    private readonly getBucket: () => unknown,
+    private readonly bucketName: string,
+    private readonly options: SupabaseFileStorageOptions,
+  ) {}
+
+  private get bucket(): VersionedBucket {
+    return this.getBucket() as VersionedBucket
+  }
+
+  async listVersions(path: string): Promise<readonly ObjectVersion[]> {
+    assertPath(path)
+    try {
+      const { data, error } = await this.bucket.listV2({
+        prefix: path,
+        exactMatch: true,
+        noncurrentVersions: 'include',
+        deleteMarkers: 'include',
+      })
+      if (error) throw error
+      return (data ?? []).map((entry) => toObjectVersion(entry, path, this.bucketName))
+    } catch (error) {
+      throw asFileStorageError(error, 'list_object_versions')
+    }
+  }
+
+  async downloadVersion(path: string, versionId: string): Promise<DownloadResult> {
+    assertPath(path)
+    assertVersionId(versionId)
+    try {
+      const { data, error } = await this.bucket.download(path, { versionId })
+      if (error) throw error
+      if (!data) throw new Error('Supabase did not return the requested object version.')
+      return { body: data, contentType: data.type || null, name: path.split('/').at(-1) ?? null }
+    } catch (error) {
+      throw asFileStorageError(error, 'download_object_version')
+    }
+  }
+
+  async getDownloadUrlForVersion(
+    path: string,
+    versionId: string,
+    options: DownloadUrlOptions = {},
+  ): Promise<FileUrl> {
+    assertPath(path)
+    assertVersionId(versionId)
+    const expiresIn = options.expiresIn ?? this.options.defaultSignedUrlExpiry ?? 3600
+    if (!Number.isFinite(expiresIn) || expiresIn <= 0) {
+      throw new FileStorageError(
+        'invalid_options',
+        'get_object_version_url',
+        'Signed URL expiry must be a positive number of seconds.',
+      )
+    }
+    try {
+      const { data, error } = await this.bucket.createSignedUrl(path, expiresIn, {
+        versionId,
+        ...(options.download === undefined ? {} : { download: options.download }),
+      })
+      if (error) throw error
+      if (!data) throw new Error('Supabase did not return a signed URL.')
+      return { url: data.signedUrl, expiresAt: new Date(Date.now() + expiresIn * 1000) }
+    } catch (error) {
+      throw asFileStorageError(error, 'get_object_version_url')
+    }
+  }
+
+  async restoreVersion(path: string, versionId: string): Promise<UploadResult> {
+    assertPath(path)
+    assertVersionId(versionId)
+    try {
+      const { data, error } = await this.bucket.move(path, path, { sourceVersionId: versionId })
+      if (error) throw error
+      return {
+        path: data?.path ?? path,
+        file: fileFromPath(data?.path ?? path, this.bucketName),
+      }
+    } catch (error) {
+      throw asFileStorageError(error, 'restore_object_version')
+    }
+  }
+
+  async deleteVersion(path: string, versionId: string): Promise<void> {
+    assertPath(path)
+    assertVersionId(versionId)
+    try {
+      const { error } = await this.bucket.remove([{ path, versionId }])
+      if (error) throw error
+    } catch (error) {
+      throw asFileStorageError(error, 'delete_object_version')
+    }
+  }
+}
+
+function assertVersionId(versionId: string): void {
+  if (!versionId.trim()) {
+    throw new FileStorageError('invalid_options', 'object_version', 'A version ID is required.')
+  }
+}
+
+function toObjectVersion(entry: unknown, fallbackPath: string, bucket: string): ObjectVersion {
+  const value = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {}
+  const path = typeof value.name === 'string' ? value.name : fallbackPath
+  const versionId = typeof value.version === 'string' ? value.version : ''
+  if (!versionId) throw new Error('Supabase returned an object without a version ID.')
+  return {
+    ...fileFromPath(path, bucket, stringMetadata(value.metadata)),
+    versionId,
+    isCurrent: value.archived_at == null,
+    archivedAt: typeof value.archived_at === 'string' ? new Date(value.archived_at) : null,
+    isDeleteMarker: value.is_delete_marker === true,
+    isVersioned: value.is_versioned !== false,
   }
 }
 
