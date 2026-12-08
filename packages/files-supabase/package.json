@@ -1,6 +1,6 @@
 {
   "name": "@doscientos/files-supabase",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Supabase Storage adapter for @doscientos/files-core.",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
@@ -49,6 +49,6 @@
     "@supabase/supabase-js": "2.119.2"
   },
   "peerDependencies": {
-    "@supabase/supabase-js": "^2.48.0"
+    "@supabase/supabase-js": "^2.116.0"
   }
 }

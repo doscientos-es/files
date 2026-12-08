@@ -12,6 +12,10 @@ export type FileObject = {
   metadata?: Readonly<Record<string, string>>
   createdAt?: Date | null
   updatedAt?: Date | null
+  /** Provider object version, when the storage backend supports it. */
+  versionId?: string | null
+  /** True when this object is the current provider version. */
+  isCurrent?: boolean
 }
 export type UploadInput = {
   path: string
@@ -32,6 +36,7 @@ export type UploadOptions = {
 }
 export type UploadResult = { file: FileObject; path: string }
 export type DownloadUrlOptions = { expiresIn?: number; download?: boolean | string }
+export type VersionedFileRef = { path: string; versionId: string }
 export type PreviewOptions = DownloadUrlOptions & {
   width?: number
   height?: number
@@ -51,6 +56,8 @@ export type BulkOptions = {
 export type RemoveInput = string | { path: string }
 export type BulkResult<T> = { succeeded: T[]; failed: Array<{ input: unknown; error: Error }> }
 export interface FileStorage {
+  /** Optional provider-native recovery for overwritten or deleted objects. */
+  readonly objectVersions?: ObjectVersioning
   upload(input: UploadInput, options?: UploadOptions): Promise<UploadResult>
   uploadMany(
     inputs: readonly UploadInput[],
@@ -69,6 +76,27 @@ export interface FileStorage {
   list(options?: ListOptions): Promise<readonly FileObject[]>
   getPublicUrl(path: string): FileUrl
 }
+
+export type ObjectVersion = FileObject & {
+  versionId: string
+  archivedAt?: Date | null
+  isDeleteMarker?: boolean
+  isVersioned?: boolean
+}
+
+export interface ObjectVersioning {
+  readonly supported: true
+  listVersions(path: string): Promise<readonly ObjectVersion[]>
+  downloadVersion(path: string, versionId: string): Promise<DownloadResult>
+  getDownloadUrlForVersion(
+    path: string,
+    versionId: string,
+    options?: DownloadUrlOptions,
+  ): Promise<FileUrl>
+  /** Recover an object in place. The provider may permanently consume the source version ID. */
+  recoverVersion(path: string, versionId: string): Promise<UploadResult>
+  deleteVersion(path: string, versionId: string): Promise<void>
+}
 export type DocumentVersion = {
   id: string
   documentId: string
@@ -78,6 +106,8 @@ export type DocumentVersion = {
   createdBy?: string | null
   createdAt?: Date | null
   metadata?: Readonly<Record<string, unknown>>
+  changeSummary?: string | null
+  sourceVersionId?: string | null
 }
 export type DocumentRecord = {
   id: string
@@ -95,10 +125,22 @@ export type CreateDocumentVersionInput = {
   status?: DocumentVersion['status']
   createdBy?: string | null
   metadata?: Readonly<Record<string, unknown>>
+  changeSummary?: string | null
+  sourceVersionId?: string | null
+}
+
+export type RestoreDocumentVersionInput = {
+  documentId: string
+  versionId: string
+  expectedCurrentVersionId?: string | null
+  changeSummary?: string | null
+  createdBy?: string | null
 }
 export interface DocumentVersionStore {
   listVersions(documentId: string): Promise<readonly DocumentVersion[]>
   getCurrentVersion(documentId: string): Promise<DocumentVersion | null>
   createVersion(input: CreateDocumentVersionInput): Promise<DocumentVersion>
   setCurrentVersion(documentId: string, versionId: string): Promise<void>
+  /** Creates a new current business revision without removing or changing the source revision. */
+  restoreVersion?(input: RestoreDocumentVersionInput): Promise<DocumentVersion>
 }

@@ -1,6 +1,6 @@
 {
   "name": "@doscientos/files-core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Provider-neutral contracts and utilities for files and document objects.",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {

@@ -11,6 +11,8 @@ function fixture() {
     download: vi.fn(),
     remove: vi.fn(),
     list: vi.fn(),
+    listV2: vi.fn(),
+    move: vi.fn(),
     getPublicUrl: vi.fn(),
   }
   const from = vi.fn(() => bucket)
@@ -74,6 +76,104 @@ describe('Supabase Storage adapter', () => {
       path: 'a/first.pdf',
       file: { name: 'first.pdf', bucket: 'tenant-fixture', contentType: 'application/pdf' },
     })
+  })
+
+  it('exposes Supabase object history without changing the normal storage API', async () => {
+    const { bucket, storage } = fixture()
+    bucket.listV2
+      .mockResolvedValueOnce({
+        data: {
+          objects: [
+            {
+              name: 'report.pdf',
+              key: 'a/report.pdf',
+              version: 'current-id',
+              archived_at: null,
+              is_delete_marker: false,
+              is_versioned: true,
+            },
+          ],
+          folders: [],
+          hasNext: true,
+          nextCursor: 'page-2',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          objects: [
+            {
+              name: 'report.pdf',
+              version: 'old-id',
+              archived_at: '2026-12-07T10:00:00.000Z',
+              is_delete_marker: false,
+              is_versioned: true,
+            },
+          ],
+          folders: [],
+          hasNext: false,
+        },
+        error: null,
+      })
+    bucket.download.mockResolvedValue({ data: new Blob(['old']), error: null })
+    bucket.createSignedUrl.mockResolvedValue({
+      data: { signedUrl: 'https://signed.example.test/old' },
+      error: null,
+    })
+    bucket.move.mockResolvedValue({ data: { message: 'Successfully moved' }, error: null })
+
+    await expect(storage.objectVersions?.listVersions('a/report.pdf')).resolves.toMatchObject([
+      { path: 'a/report.pdf', versionId: 'current-id', isCurrent: true },
+      { path: 'a/report.pdf', versionId: 'old-id', isCurrent: false },
+    ])
+    await expect(storage.objectVersions?.downloadVersion('a/report.pdf', 'old-id')).resolves.toMatchObject({
+      name: 'report.pdf',
+    })
+    await expect(
+      storage.objectVersions?.getDownloadUrlForVersion('a/report.pdf', 'old-id'),
+    ).resolves.toMatchObject({ url: 'https://signed.example.test/old' })
+    await expect(storage.objectVersions?.recoverVersion('a/report.pdf', 'old-id')).resolves.toMatchObject({
+      path: 'a/report.pdf',
+    })
+    const options = {
+      prefix: 'a/report.pdf',
+      exactMatch: true,
+      noncurrentVersions: 'include',
+      deleteMarkers: 'include',
+    }
+    expect(bucket.listV2).toHaveBeenCalledTimes(2)
+    expect(bucket.listV2).toHaveBeenNthCalledWith(1, options)
+    expect(bucket.listV2).toHaveBeenNthCalledWith(2, { ...options, cursor: 'page-2' })
+    expect(bucket.move).toHaveBeenCalledWith('a/report.pdf', 'a/report.pdf', {
+      sourceVersionId: 'old-id',
+    })
+  })
+
+  it('does not expose unaddressable objects as versions', async () => {
+    const { bucket, storage } = fixture()
+    bucket.listV2.mockResolvedValue({
+      data: {
+        objects: [{ name: 'report.pdf', is_versioned: false }],
+        folders: [],
+        hasNext: false,
+      },
+      error: null,
+    })
+
+    await expect(storage.objectVersions?.listVersions('a/report.pdf')).resolves.toEqual([])
+  })
+
+  it('fails instead of looping on a repeated version cursor', async () => {
+    const { bucket, storage } = fixture()
+    bucket.listV2.mockResolvedValue({
+      data: { objects: [], folders: [], hasNext: true, nextCursor: 'same-page' },
+      error: null,
+    })
+
+    await expect(storage.objectVersions?.listVersions('a/report.pdf')).rejects.toMatchObject({
+      operation: 'list_object_versions',
+    })
+    expect(bucket.listV2).toHaveBeenCalledTimes(2)
   })
 
   it('uses a signed browser upload when progress is requested and reports byte progress', async () => {

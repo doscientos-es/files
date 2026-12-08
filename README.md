@@ -5,9 +5,13 @@ Un workspace, dos paquetes:
 | Paquete | Para qué sirve |
 | --- | --- |
 | [`@doscientos/files-core`](packages/files-core) | Contratos y utilidades de archivos, sin dependencia de Supabase ni de React. |
-| [`@doscientos/files-supabase`](packages/files-supabase) | Adaptador de los contratos a Supabase Storage. |
+| [`@doscientos/files-supabase`](packages/files-supabase) | Adaptador de los contratos a Supabase Storage, incluyendo recuperación opcional de versiones físicas. |
 
 El repositorio no contiene interfaz. Los componentes visuales reutilizables viven en [doscientos-es/ui](https://github.com/doscientos-es/ui).
+
+Las revisiones de negocio deben conservar rutas físicas inmutables y un registro
+de revisiones en la aplicación. El versionado nativo de Supabase Storage es una
+capa adicional de recuperación para sobrescrituras y borrados accidentales.
 
 ## Desarrollo
 
