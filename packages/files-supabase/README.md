@@ -39,3 +39,7 @@ use `@supabase/supabase-js` 2.116.0 or later. Do not make application logic
 depend on this capability: other adapters may not provide it.
 
 Para validar o publicar el paquete, consulta [el procedimiento de release](https://github.com/doscientos-es/files-supabase/blob/main/RELEASING.md).
+
+## Licencia
+
+[Software propietario](./LICENSE). Solicita autorización previa por escrito para usar el paquete a [dev@doscientos.es](mailto:dev@doscientos.es).
