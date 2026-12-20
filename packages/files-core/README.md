@@ -11,3 +11,7 @@ Este paquete define contratos, pero no autoriza usuarios, aplica RLS ni persiste
 Las operaciones bulk aceptan `concurrency` para limitar el número de peticiones simultáneas; el adapter de Supabase usa 4 por defecto y mantiene resultados por archivo. Las opciones estrictas se pueden cambiar por operación sin afectar al resto del lote.
 
 Para validar o publicar el paquete, consulta [el procedimiento de release](https://github.com/doscientos-es/files-core/blob/main/RELEASING.md).
+
+## Licencia
+
+[Software propietario](./LICENSE). Solicita autorización previa por escrito para usar el paquete a [dev@doscientos.es](mailto:dev@doscientos.es).
